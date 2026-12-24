@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.hospital.catalog.CatalogMapper">
+
+    <!-- 读取分类的主键、编码、名称，按 id 排序，作为表单选项。 -->
+    <select id="listCategories" resultType="map">
+        SELECT id            AS id,
+               category_code AS categoryCode,
+               category_name AS categoryName
+        FROM item_category
+        ORDER BY id
+    </select>
+
+    <!-- 按状态过滤，编码或名称按字面包含匹配，保留浓度中的 % 和编码中的下划线。 -->
+    <select id="searchItems" resultType="map">
+        SELECT i.id           AS id,
+               i.item_code    AS itemCode,
+               i.item_name    AS itemName,
+               i.spec         AS spec,
+               i.unit         AS unit,
+               i.manufacturer AS manufacturer,
+               i.status       AS status,
+               c.id AS categoryId, c.category_name AS categoryName
+        FROM item i
+                 JOIN item_category c ON c.id = i.category_id
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (LOCATE(#{keyword}, i.item_code) > 0
+                     OR LOCATE(#{keyword}, i.item_name) > 0)
+            </if>
+            <if test="status != null and status != ''">
+                AND i.status = #{status}
+            </if>
+        </where>
+        ORDER BY i.item_code
+    </select>
+
+    <!-- 将表单编码和名称写入分类表。编码唯一性由数据库最终判定。 -->
+    <insert id="insertCategory">
+        INSERT INTO item_category(category_code, category_name)
+        VALUES (#{body.categoryCode}, #{body.categoryName})
+    </insert>
+    <!-- 按主键更新分类编码和名称。耗材仍引用原分类 id，因此更名无需逐行改耗材。 -->
+    <update id="updateCategory">
+        UPDATE item_category SET category_code = #{body.categoryCode}, category_name = #{body.categoryName}
+        WHERE id = #{id}
+    </update>
+    <!-- 写分类外键及品种属性，启用状态使用表默认值。分类不存在或编码重复会触发约束。 -->
+    <insert id="insertItem">
+        INSERT INTO item(category_id, item_code, item_name, unit, spec, manufacturer)
+        VALUES (#{body.categoryId}, #{body.itemCode}, #{body.itemName}, #{body.unit}, #{body.spec}, #{body.manufacturer})
+    </insert>
+    <!--
+      编码、单位和规格按字节比较，避免忽略大小写。规格允许空值，关键字段改变时，
+      必须同时不存在批次和请领引用。名称、厂家等仍可调整。
+    -->
+    <update id="updateItem">
+        UPDATE item SET category_id = #{body.categoryId}, item_code = #{body.itemCode},
+            item_name = #{body.itemName}, unit = #{body.unit}, spec = #{body.spec}, manufacturer = #{body.manufacturer}
+        WHERE id = #{id}
+          AND ((CAST(item_code AS BINARY) = CAST(#{body.itemCode} AS BINARY)
+                AND CAST(unit AS BINARY) = CAST(#{body.unit} AS BINARY)
+                AND CAST(spec AS BINARY) &lt;=> CAST(#{body.spec} AS BINARY))
+            OR (NOT EXISTS (SELECT 1 FROM stock_lot WHERE item_id = #{id})
+                AND NOT EXISTS (SELECT 1 FROM request_line WHERE item_id = #{id})))
+    </update>
+
+    <!-- 按编号更新状态，实际发生属性变化时触发目录审计。停用不删除库存。 -->
+    <update id="updateItemStatus">
+        UPDATE item SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <!-- 只取编号、编码、名称、单位和状态。建入库单与请领草稿前，用它确认品种存在且启用。 -->
+    <select id="findItem" resultType="map">
+        SELECT i.id        AS id,
+               i.item_code AS itemCode,
+               i.item_name AS itemName,
+               i.unit      AS unit,
+               i.status    AS status
+        FROM item i
+        WHERE i.id = #{id}
+    </select>
+
+</mapper>

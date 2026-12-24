@@ -1,0 +1,35 @@
+server:
+  address: 127.0.0.1
+  port: 18081
+  servlet:
+    session:
+      timeout: 60m
+      cookie:
+        name: HOSPITAL_QA_SESSION
+
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+  application:
+    name: hospital-supplies
+  datasource:
+    url: jdbc:mysql://127.0.0.1:13316/hospital_qa?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&sslMode=REQUIRED
+    username: qa_web
+    password: ${HOSPITAL_QA_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.example.hospital
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: NULL
+
+logging:
+  level:
+    root: info
+    com.example.hospital: info

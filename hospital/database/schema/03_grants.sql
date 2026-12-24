@@ -1,0 +1,18 @@
+GRANT SELECT ON hospital_qa.* TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.item TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.item_category TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.receipt TO 'qa_web'@'localhost';
+GRANT INSERT ON hospital_qa.stock_lot TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.stock_balance TO 'qa_web'@'localhost';
+GRANT INSERT ON hospital_qa.stock_movement TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.request_order TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.request_line TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.transfer TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE (quantity) ON hospital_qa.transfer_line TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.consumption TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.consumption_line TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.settlement_period TO 'qa_web'@'localhost';
+GRANT INSERT ON hospital_qa.settlement TO 'qa_web'@'localhost';
+GRANT INSERT ON hospital_qa.settlement_line TO 'qa_web'@'localhost';
+GRANT INSERT, UPDATE ON hospital_qa.doc_sequence TO 'qa_web'@'localhost';
+GRANT EXECUTE ON PROCEDURE hospital_qa.sp_reconcile_month TO 'qa_web'@'localhost';

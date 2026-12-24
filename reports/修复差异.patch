@@ -1,0 +1,53 @@
+--- a/hospital/backend/src/main/resources/mapper/CatalogMapper.xml
++++ b/hospital/backend/src/main/resources/mapper/CatalogMapper.xml
+@@ -12,7 +12,7 @@
+         ORDER BY id
+     </select>
+ 
+-    <!-- 连接分类，按可选状态过滤，关键字对编码或名称做包含匹配。前置通配符使普通索引难以直接做前缀定位。 -->
++    <!-- 按状态过滤，编码或名称按字面包含匹配，保留浓度中的 % 和编码中的下划线。 -->
+     <select id="searchItems" resultType="map">
+         SELECT i.id           AS id,
+                i.item_code    AS itemCode,
+@@ -26,8 +26,8 @@
+                  JOIN item_category c ON c.id = i.category_id
+         <where>
+             <if test="keyword != null and keyword != ''">
+-                AND (i.item_code LIKE CONCAT('%', #{keyword}, '%')
+-                     OR i.item_name LIKE CONCAT('%', #{keyword}, '%'))
++                AND (LOCATE(#{keyword}, i.item_code) > 0
++                     OR LOCATE(#{keyword}, i.item_name) > 0)
+             </if>
+             <if test="status != null and status != ''">
+                 AND i.status = #{status}
+@@ -52,14 +52,16 @@
+         VALUES (#{body.categoryId}, #{body.itemCode}, #{body.itemName}, #{body.unit}, #{body.spec}, #{body.manufacturer})
+     </insert>
+     <!--
+-      受保护字段为编码、单位和规格。用空值安全比较处理规格，关键字段改变时，
++      编码、单位和规格按字节比较，避免忽略大小写。规格允许空值，关键字段改变时，
+       必须同时不存在批次和请领引用。名称、厂家等仍可调整。
+     -->
+     <update id="updateItem">
+         UPDATE item SET category_id = #{body.categoryId}, item_code = #{body.itemCode},
+             item_name = #{body.itemName}, unit = #{body.unit}, spec = #{body.spec}, manufacturer = #{body.manufacturer}
+         WHERE id = #{id}
+-          AND ((item_code = #{body.itemCode} AND unit = #{body.unit} AND spec &lt;=> #{body.spec})
++          AND ((CAST(item_code AS BINARY) = CAST(#{body.itemCode} AS BINARY)
++                AND CAST(unit AS BINARY) = CAST(#{body.unit} AS BINARY)
++                AND CAST(spec AS BINARY) &lt;=> CAST(#{body.spec} AS BINARY))
+             OR (NOT EXISTS (SELECT 1 FROM stock_lot WHERE item_id = #{id})
+                 AND NOT EXISTS (SELECT 1 FROM request_line WHERE item_id = #{id})))
+     </update>
+--- a/hospital/frontend/src/views/Receipts.vue
++++ b/hospital/frontend/src/views/Receipts.vue
+@@ -177,7 +177,8 @@
+     if (typeof l.unitPrice !== 'number' || !Number.isFinite(l.unitPrice) || l.unitPrice < 0) {
+       return warn(at + '单价必须为不小于 0 的数字')
+     }
+-    if (Math.abs(l.unitPrice * 10000 - Math.round(l.unitPrice * 10000)) > 1e-6) {
++    // 校验四位小数能否还原原值，避免大额单价乘以 10000 后放大浮点误差。
++    if (Number(l.unitPrice.toFixed(4)) !== l.unitPrice) {
+       return warn(at + '单价最多保留 4 位小数')
+     }
+     const key = [l.itemId, l.manufacturerLotNo.trim(), l.expiryDate].join('|')

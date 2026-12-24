@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.hospital.requisition.RequisitionMapper">
+
+    <!-- ================= 请领单 ================= -->
+
+    <!-- 写请领编号、科室和申请人，草稿尚无核准结果。 -->
+    <insert id="insertRequest">
+        INSERT INTO request_order (request_no, department_id, status, applicant_id)
+        VALUES (#{requestNo}, #{deptId}, 'DRAFT', #{applicantId})
+    </insert>
+
+    <!-- 用请领单主键关联耗材和申请量。核准量在审核之前为空，和审核后核准量为零含义不同。 -->
+    <insert id="insertRequestLine">
+        INSERT INTO request_line (request_id, item_id, requested_qty)
+        VALUES (#{requestId}, #{itemId}, #{requestedQty})
+    </insert>
+
+    <!-- 按主键 FOR UPDATE 读取状态与科室。提交、审核、关单和发放借此串行检查同一张单。 -->
+    <select id="lockRequest" resultType="map">
+        SELECT ro.id            AS id,
+               ro.request_no    AS requestNo,
+               ro.department_id AS departmentId,
+               ro.status        AS status
+        FROM request_order ro
+        WHERE ro.id = #{id} FOR UPDATE
+    </select>
+
+    <!-- 连接科室、申请人和可选审核人。使用不同用户别名区分创建和审核行为。 -->
+    <select id="findRequest" resultType="map">
+        SELECT ro.id            AS id,
+               ro.request_no    AS requestNo,
+               ro.department_id AS departmentId,
+               d.dept_name      AS deptName,
+               ro.status        AS status,
+               ro.submitted_at  AS submittedAt,
+               ro.approved_at   AS approvedAt,
+               ro.approve_note  AS approveNote,
+               ro.close_reason  AS closeReason,
+               ua.display_name  AS applicantName,
+               ub.display_name  AS approverName
+        FROM request_order ro
+                 LEFT JOIN department d ON d.id = ro.department_id
+                 LEFT JOIN app_user ua  ON ua.id = ro.applicant_id
+                 LEFT JOIN app_user ub  ON ub.id = ro.approver_id
+        WHERE ro.id = #{id}
+    </select>
+
+    <!-- 明细 + 已发量 + 已退回量 + 待处理发放占用量，供审核、发放与状态推进共用。
+         issuedQty 只统计 POSTED（实际已发，用于推进请领状态）；pendingQty 只统计 PENDING ISSUE
+         （已建单未过账的占用，用于创建发放单时防止多张待处理单合计超过核准量）。 -->
+    <!--
+      三个子查询先按请领行分别聚合已过账发放、待处理发放、已过账退回，再左连明细并以零补空。
+      这样不会因多条发放和多条退回互相组合而重复求和。这里 pendingQty 是待处理占用。
+    -->
+    <select id="listRequestLines" resultType="map">
+        SELECT rl.id            AS lineId,
+               rl.item_id       AS itemId,
+               i.item_code      AS itemCode,
+               i.item_name      AS itemName,
+               i.unit           AS unit,
+               rl.requested_qty AS requestedQty,
+               rl.approved_qty  AS approvedQty,
+               COALESCE(iss.qty, 0) AS issuedQty,
+               COALESCE(pend.qty, 0) AS pendingQty,
+               COALESCE(ret.qty, 0) AS returnedQty
+        FROM request_line rl
+                 JOIN item i ON i.id = rl.item_id
+                 LEFT JOIN (SELECT tl.request_line_id, SUM(tl.quantity) AS qty
+                            FROM transfer_line tl
+                                     JOIN transfer t ON t.id = tl.transfer_id
+                            WHERE t.transfer_type = 'ISSUE' AND t.status = 'POSTED'
+                            GROUP BY tl.request_line_id) iss ON iss.request_line_id = rl.id
+                 LEFT JOIN (SELECT tl.request_line_id, SUM(tl.quantity) AS qty
+                            FROM transfer_line tl
+                                     JOIN transfer t ON t.id = tl.transfer_id
+                            WHERE t.transfer_type = 'ISSUE' AND t.status = 'PENDING'
+                            GROUP BY tl.request_line_id) pend ON pend.request_line_id = rl.id
+                 LEFT JOIN (SELECT tl.request_line_id, SUM(tl.quantity) AS qty
+                            FROM transfer_line tl
+                                     JOIN transfer t ON t.id = tl.transfer_id
+                            WHERE t.transfer_type = 'RETURN' AND t.status = 'POSTED'
+                            GROUP BY tl.request_line_id) ret ON ret.request_line_id = rl.id
+        WHERE rl.request_id = #{requestId}
+        ORDER BY rl.id
+    </select>
+
+    <!-- 按科室和单据状态动态过滤，相关子查询统计单内行数，按主键倒序。 -->
+    <select id="listRequests" resultType="map">
+        SELECT ro.id           AS id,
+               ro.request_no   AS requestNo,
+               d.dept_name     AS deptName,
+               ro.status       AS status,
+               ro.submitted_at AS submittedAt,
+               ro.approved_at  AS approvedAt,
+               (SELECT COUNT(*) FROM request_line rl WHERE rl.request_id = ro.id) AS lineCount
+        FROM request_order ro
+                 LEFT JOIN department d ON d.id = ro.department_id
+        <where>
+            <if test="deptId != null">AND ro.department_id = #{deptId}</if>
+            <if test="status != null and status != ''">AND ro.status = #{status}</if>
+        </where>
+        ORDER BY ro.id DESC
+    </select>
+
+    <!-- 限定原状态 DRAFT 再写提交时间和待审核状态，作为服务锁后判断之外的条件保护。 -->
+    <update id="submitRequest">
+        UPDATE request_order
+        SET status = 'PENDING_APPROVAL', submitted_at = #{submittedAt}
+        WHERE id = #{id} AND status = 'DRAFT'
+    </update>
+
+    <!-- 核准量不得超过申请量，最终由 CHECK 约束 ck_rl_approved 再次把关 -->
+    <!-- 按明细主键更新核准量。调用者只遍历当前单的有效明细，表约束限制上下界。 -->
+    <update id="approveLine">
+        UPDATE request_line
+        SET approved_qty = #{approvedQty}
+        WHERE id = #{lineId}
+    </update>
+
+    <!-- 写审核人、审核时间和意见。最终驳回或待发放状态由服务汇总后另行更新。 -->
+    <update id="approveRequest">
+        UPDATE request_order
+        SET approver_id = #{approverId},
+            approved_at = #{at},
+            approve_note = #{note}
+        WHERE id = #{id}
+    </update>
+
+    <!-- 只改给定请领单的状态。调用者判断允许的流转方向，CHECK 仅保证状态值在集合内。 -->
+    <update id="updateRequestStatus">
+        UPDATE request_order SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <!-- 写 CLOSED 与关单原因，保留已发历史。关单前是否有待处理发放由上层检查。 -->
+    <update id="closeRequest">
+        UPDATE request_order
+        SET status = 'CLOSED', close_reason = #{reason}
+        WHERE id = #{id}
+    </update>
+
+    <!--
+      经调拨明细回连请领行，用 COUNT DISTINCT 按调拨单去重。
+      多批次的同一张发放单只计一次。
+    -->
+    <select id="countPendingIssuesByRequest" resultType="int">
+        SELECT COUNT(DISTINCT t.id)
+        FROM transfer t
+                 JOIN transfer_line tl ON tl.transfer_id = t.id
+                 JOIN request_line rl  ON rl.id = tl.request_line_id
+        WHERE rl.request_id = #{requestId}
+          AND t.transfer_type = 'ISSUE'
+          AND t.status = 'PENDING'
+    </select>
+
+    <!-- ================= 调拨单 ================= -->
+
+    <!--
+      写 DB 单号、调拨类型、来源库、目标库和经办人。ISSUE 与 RETURN 共用表，
+      方向相反。
+    -->
+    <insert id="insertTransfer">
+        INSERT INTO transfer (transfer_no, transfer_type, from_warehouse_id, to_warehouse_id, status, operator_id)
+        VALUES (#{transferNo}, #{type}, #{fromWarehouseId}, #{toWarehouseId}, 'PENDING', #{operatorId})
+    </insert>
+
+    <!-- 落实单头、请领行、批次和数量。发放时原发放行为空，退回时该字段自引用历史调拨行。 -->
+    <insert id="insertTransferLine">
+        INSERT INTO transfer_line (transfer_id, request_line_id, lot_id, quantity, original_issue_line_id)
+        VALUES (#{transferId}, #{requestLineId}, #{lotId}, #{quantity},
+                #{originalIssueLineId,jdbcType=BIGINT})
+    </insert>
+
+    <!-- 单头 FOR UPDATE，过账和取消竞争同一条记录，先完成的一方改变状态。 -->
+    <select id="lockTransfer" resultType="map">
+        SELECT t.id                AS id,
+               t.transfer_no       AS transferNo,
+               t.transfer_type     AS transferType,
+               t.from_warehouse_id AS fromWarehouseId,
+               t.to_warehouse_id   AS toWarehouseId,
+               t.status            AS status
+        FROM transfer t
+        WHERE t.id = #{id} FOR UPDATE
+    </select>
+
+    <!--
+      连接两座仓库与关联需求，LIMIT 1 供单头和分流使用。完整行集合还要另查，
+      不能从首行推断所有来源。
+    -->
+    <select id="findTransfer" resultType="map">
+        SELECT t.id                AS id,
+               t.transfer_no       AS transferNo,
+               t.transfer_type     AS transferType,
+               t.from_warehouse_id AS fromWarehouseId,
+               wf.warehouse_name   AS fromWarehouseName,
+               t.to_warehouse_id   AS toWarehouseId,
+               wt.warehouse_name   AS toWarehouseName,
+               t.status            AS status,
+               t.posted_at         AS postedAt,
+               ro.request_no       AS requestNo,
+               d.dept_name         AS deptName
+        FROM transfer t
+                 JOIN warehouse wf ON wf.id = t.from_warehouse_id
+                 JOIN warehouse wt ON wt.id = t.to_warehouse_id
+                 LEFT JOIN transfer_line tl ON tl.transfer_id = t.id
+                 LEFT JOIN request_line rl  ON rl.id = tl.request_line_id
+                 LEFT JOIN request_order ro ON ro.id = rl.request_id
+                 LEFT JOIN department d     ON d.id = ro.department_id
+        WHERE t.id = #{id}
+        LIMIT 1
+    </select>
+
+    <!-- 将调拨行连到批次和耗材，按行主键返回。服务据此核对品种、原发放行和本次数量。 -->
+    <select id="listTransferLines" resultType="map">
+        SELECT tl.id                     AS lineId,
+               tl.request_line_id        AS requestLineId,
+               tl.lot_id                 AS lotId,
+               l.item_id                 AS itemId,
+               tl.quantity               AS quantity,
+               tl.original_issue_line_id AS originalIssueLineId,
+               i.item_code               AS itemCode,
+               i.item_name               AS itemName,
+               l.manufacturer_lot_no     AS manufacturerLotNo,
+               l.expiry_date             AS expiryDate
+        FROM transfer_line tl
+                 JOIN stock_lot l ON l.id = tl.lot_id
+                 JOIN item i      ON i.id = l.item_id
+        WHERE tl.transfer_id = #{transferId}
+        ORDER BY tl.id
+    </select>
+
+    <!-- 只将 PENDING 改为 POSTED，同时保存过账人和时间。与两端流水同事务。 -->
+    <update id="postTransfer">
+        UPDATE transfer
+        SET status = 'POSTED', posted_by = #{postedBy}, posted_at = #{at}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <!-- 取消只改状态；ck_tr_posted 要求 CANCELLED 时 posted_by/posted_at 保持 NULL -->
+    <!-- 只将待处理改成 CANCELLED。在并发变化下可能命中零行，服务据此拒绝。 -->
+    <update id="cancelTransfer">
+        UPDATE transfer
+        SET status = 'CANCELLED'
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <!-- 两次连接仓库，科室条件取调入或调出任一端匹配，另外可叠加仓库号、业务类型和状态。 -->
+    <select id="listTransfers" resultType="map">
+        SELECT t.id               AS id,
+               t.transfer_no      AS transferNo,
+               t.transfer_type    AS transferType,
+               t.status           AS status,
+               wf.warehouse_name  AS fromWarehouseName,
+               wt.warehouse_name  AS toWarehouseName,
+               t.posted_at        AS postedAt
+        FROM transfer t
+                 JOIN warehouse wf ON wf.id = t.from_warehouse_id
+                 JOIN warehouse wt ON wt.id = t.to_warehouse_id
+        <where>
+            <if test="deptId != null">
+                AND (wf.department_id = #{deptId} OR wt.department_id = #{deptId})
+            </if>
+            <if test="warehouseId != null">
+                AND (t.from_warehouse_id = #{warehouseId} OR t.to_warehouse_id = #{warehouseId})
+            </if>
+            <if test="type != null and type != ''">AND t.transfer_type = #{type}</if>
+            <if test="status != null and status != ''">AND t.status = #{status}</if>
+        </where>
+        ORDER BY t.id DESC
+    </select>
+
+    <!-- 按原发放行累计已经过账的 RETURN 数量，排除待处理及取消单，用于验收上限复核。 -->
+    <select id="sumReturnedByOriginalLine" resultType="java.lang.Integer">
+        SELECT COALESCE(SUM(tl.quantity), 0)
+        FROM transfer_line tl
+                 JOIN transfer t ON t.id = tl.transfer_id
+        WHERE tl.original_issue_line_id = #{originalIssueLineId}
+          AND t.transfer_type = 'RETURN'
+          AND t.status = 'POSTED'
+    </select>
+
+    <!-- 可退回清单：本科室已收到的发放明细，扣减已退回量；过期批次（有效期早于今天）不可退回。
+         returnableQty 同时受剩余可退量与二级库该批次现存量约束；跨原发放行的批次合计校验在服务层进行。 -->
+    <!--
+      从本科室有效发放出发，扣除已退量，再用 LEAST 与该批次现存量比较。过滤过期批次，
+      但不会统一剔除零可退行。
+    -->
+    <select id="listReturnableIssueLines" resultType="map">
+        SELECT tl.id                     AS originalIssueLineId,
+               tl.request_line_id        AS requestLineId,
+               tl.lot_id                 AS lotId,
+               tl.quantity               AS issuedQty,
+               COALESCE(ret.qty, 0)      AS returnedQty,
+               LEAST(tl.quantity - COALESCE(ret.qty, 0), COALESCE(b.on_hand_qty,0)) AS returnableQty,
+               i.item_code               AS itemCode,
+               i.item_name               AS itemName,
+               l.manufacturer_lot_no     AS manufacturerLotNo,
+               l.expiry_date             AS expiryDate,
+               b.on_hand_qty             AS subOnHandQty
+        FROM transfer_line tl
+                 JOIN transfer t  ON t.id = tl.transfer_id
+                 JOIN warehouse w ON w.id = t.to_warehouse_id
+                 JOIN stock_lot l ON l.id = tl.lot_id
+                 JOIN item i      ON i.id = l.item_id
+                 LEFT JOIN stock_balance b ON b.warehouse_id = w.id AND b.lot_id = tl.lot_id
+                 LEFT JOIN (SELECT tl2.original_issue_line_id, SUM(tl2.quantity) AS qty
+                            FROM transfer_line tl2
+                                     JOIN transfer t2 ON t2.id = tl2.transfer_id
+                            WHERE t2.transfer_type = 'RETURN' AND t2.status = 'POSTED'
+                            GROUP BY tl2.original_issue_line_id) ret
+                           ON ret.original_issue_line_id = tl.id
+        WHERE t.transfer_type = 'ISSUE'
+          AND t.status = 'POSTED'
+          AND l.expiry_date &gt;= CURRENT_DATE
+        <if test="deptId != null">AND w.department_id = #{deptId}</if>
+        ORDER BY tl.id
+    </select>
+
+    <!-- 查指定仓库和批次的余额。用于退回建单时跨原发放行合并核算，最终扣减仍要重新加锁。 -->
+    <select id="findOnHandQty" resultType="java.lang.Integer">
+        SELECT on_hand_qty
+        FROM stock_balance
+        WHERE warehouse_id = #{warehouseId}
+          AND lot_id = #{lotId}
+    </select>
+
+    <!--
+      定位已经发放的来源记录，FOR UPDATE OF tl 锁住来源明细，
+      验收时在锁内重算累计已退量。
+    -->
+    <select id="lockOriginalIssue" resultType="map">
+        SELECT tl.request_line_id AS requestLineId, tl.lot_id AS lotId, tl.quantity AS quantity,
+               t.from_warehouse_id AS fromWarehouseId, t.to_warehouse_id AS toWarehouseId
+        FROM transfer_line tl JOIN transfer t ON t.id = tl.transfer_id
+        WHERE tl.id = #{id} AND t.transfer_type = 'ISSUE' AND t.status = 'POSTED'
+        FOR UPDATE OF tl
+    </select>
+
+    <!-- 从需求行反查请领单，过账时由已保存明细定位应锁的请领单。 -->
+    <select id="findRequestIdByRequestLine" resultType="java.lang.Long">
+        SELECT request_id FROM request_line WHERE id = #{requestLineId}
+    </select>
+
+    <!-- 用唯一 SQ 单号回查单头主键，批量插入需求行时复用。 -->
+    <select id="findRequestIdByNo" resultType="java.lang.Long">
+        SELECT id FROM request_order WHERE request_no = #{requestNo}
+    </select>
+
+    <!-- 用唯一 DB 单号回查调拨主键。发放与退回建单都经此取得子表外键。 -->
+    <select id="findTransferIdByNo" resultType="java.lang.Long">
+        SELECT id FROM transfer WHERE transfer_no = #{transferNo}
+    </select>
+
+</mapper>

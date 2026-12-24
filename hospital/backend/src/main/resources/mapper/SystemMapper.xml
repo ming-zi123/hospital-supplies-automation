@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.hospital.system.SystemMapper">
+
+    <!--
+      按唯一登录名查账号并左连科室，中心库和财务等无所属科室的用户也能被查到。
+      返回的摘要仅用于服务端验证。
+    -->
+    <select id="findUserByLogin" resultType="map">
+        SELECT u.id            AS id,
+               u.login_name    AS loginName,
+               u.password_hash AS passwordHash,
+               u.display_name  AS displayName,
+               u.role          AS role,
+               u.department_id AS departmentId,
+               u.status        AS status,
+               d.dept_name     AS deptName
+        FROM app_user u
+                 LEFT JOIN department d ON d.id = u.department_id
+        WHERE u.login_name = #{loginName}
+    </select>
+
+    <!-- 按主键列出科室编码、名称和状态。SQL 未限定启用状态，调用方能看到状态本身。 -->
+    <select id="listDepartments" resultType="map">
+        SELECT id        AS id,
+               dept_code AS deptCode,
+               dept_name AS deptName,
+               status    AS status
+        FROM department
+        ORDER BY id
+    </select>
+
+    <!-- 科室角色仅可选择本科室二级库 -->
+    <!--
+      左连科室保留独立中心库，
+      若传入 deptId 再限制 warehouse.department_id。
+      返回仓库类别、名称和科室信息。
+    -->
+    <select id="listWarehouses" resultType="map">
+        SELECT w.id             AS id,
+               w.warehouse_code AS warehouseCode,
+               w.warehouse_name AS warehouseName,
+               w.warehouse_type AS warehouseType,
+               w.department_id  AS departmentId,
+               d.dept_name      AS deptName
+        FROM warehouse w
+                 LEFT JOIN department d ON d.id = w.department_id
+        <where>
+            <if test="deptId != null">
+                AND w.department_id = #{deptId}
+            </if>
+        </where>
+        ORDER BY w.warehouse_type DESC, w.id
+    </select>
+
+    <!-- 按仓库主键读类型、科室与状态。消耗详情用它把单头的仓库编号反查到科室，进行对象级授权。 -->
+    <select id="findWarehouse" resultType="map">
+        SELECT w.id             AS id,
+               w.warehouse_code AS warehouseCode,
+               w.warehouse_name AS warehouseName,
+               w.warehouse_type AS warehouseType,
+               w.department_id  AS departmentId
+        FROM warehouse w
+        WHERE w.id = #{id}
+    </select>
+
+    <!--
+      用科室编号与 SUB 查二级库。如果没有配置会得到空值，建单服务据此报错。
+      唯一键限制同科室不能有两座二级库。
+    -->
+    <select id="findSubWarehouseIdByDept" resultType="java.lang.Long">
+        SELECT id
+        FROM warehouse
+        WHERE department_id = #{deptId}
+          AND warehouse_type = 'SUB'
+        LIMIT 1
+    </select>
+
+</mapper>

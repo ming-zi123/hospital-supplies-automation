@@ -1,0 +1,252 @@
+{
+  "summary": {
+    "failed": 4,
+    "broken": 0,
+    "skipped": 0,
+    "passed": 56,
+    "unknown": 0,
+    "total": 60
+  },
+  "cases": [
+    {
+      "name": "TC01 正确账号登录，退出后不能直接访问库存页",
+      "status": "passed"
+    },
+    {
+      "name": "TC02 密码错误，拒绝进入系统",
+      "status": "passed"
+    },
+    {
+      "name": "TC03 账号为空，拒绝进入系统",
+      "status": "passed"
+    },
+    {
+      "name": "TC04 密码为空，拒绝进入系统",
+      "status": "passed"
+    },
+    {
+      "name": "TC05 账号已停用，拒绝进入系统",
+      "status": "passed"
+    },
+    {
+      "name": "TC06 新增耗材，默认启用",
+      "status": "passed"
+    },
+    {
+      "name": "TC07 重复耗材编码不能覆盖原记录",
+      "status": "passed"
+    },
+    {
+      "name": "TC08 缺少必填项时不保存空白耗材",
+      "status": "passed"
+    },
+    {
+      "name": "TC09 修改耗材名称并核对审计记录",
+      "status": "passed"
+    },
+    {
+      "name": "TC10 关键词查询只返回匹配的耗材",
+      "status": "passed"
+    },
+    {
+      "name": "TC11 停用耗材后再启用，状态更新且保留库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC12 保存入库单，待确认批次不增加余额",
+      "status": "passed"
+    },
+    {
+      "name": "TC13 入库过账使中心库手套增加 60 双，流水只记一次",
+      "status": "passed"
+    },
+    {
+      "name": "TC14 未填写厂家批号时拒绝保存",
+      "status": "passed"
+    },
+    {
+      "name": "TC15 未选择有效期时拒绝保存",
+      "status": "passed"
+    },
+    {
+      "name": "TC16 相同耗材、批号、有效期的两行不能重复入库",
+      "status": "passed"
+    },
+    {
+      "name": "TC17 负数入库量受控件最小值限制，保存为 1 件",
+      "status": "passed"
+    },
+    {
+      "name": "TC18 注射器分仓余额为中心库 83 件、骨科 5 件",
+      "status": "passed"
+    },
+    {
+      "name": "TC19 按骨科仓库筛选，排除中心库",
+      "status": "passed"
+    },
+    {
+      "name": "TC20 按纱布品种筛选，三个批次均可查询",
+      "status": "passed"
+    },
+    {
+      "name": "TC21 仅看可用批次时排除过期批次，保留当天到期批次",
+      "status": "passed"
+    },
+    {
+      "name": "TC22 骨科流水包含两次调入、一次消耗和一次退回，合计 5 件",
+      "status": "passed"
+    },
+    {
+      "name": "TC23 骨科新建 8 件棉签请领草稿",
+      "status": "passed"
+    },
+    {
+      "name": "TC24 一张请领单内不可重复选择相同耗材",
+      "status": "passed"
+    },
+    {
+      "name": "TC25 提交草稿后进入待审核状态，提交按钮消失",
+      "status": "passed"
+    },
+    {
+      "name": "TC26 申请 10 件核准 7 件，进入待发放",
+      "status": "passed"
+    },
+    {
+      "name": "TC27 核准量为零时整单驳回",
+      "status": "passed"
+    },
+    {
+      "name": "TC28 骨科与心内科只能看到各自的请领单",
+      "status": "passed"
+    },
+    {
+      "name": "TC29 待处理占用 4 件后仍可创建 6 件发放单，暂不扣库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC30 发放过账同时更新两库，全院数量不变",
+      "status": "passed"
+    },
+    {
+      "name": "TC31 取消待处理发放单，释放 4 件占用量",
+      "status": "passed"
+    },
+    {
+      "name": "TC32 两个页面争用剩余 6 件额度，后提交的超量发放被拒绝",
+      "status": "passed"
+    },
+    {
+      "name": "TC33 发放选择批次但数量为零，拒绝建单",
+      "status": "passed"
+    },
+    {
+      "name": "TC34 骨科退回 2 件，验收前不改变库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC35 中心库验收退回，骨科减 2 件、中心库增 2 件",
+      "status": "passed"
+    },
+    {
+      "name": "TC36 骨科登记 3 件消耗，待确认时不扣库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC37 确认消耗 2 件，扣减骨科库存并计费 5 元",
+      "status": "passed"
+    },
+    {
+      "name": "TC38 现存 5 件时过账 6 件失败，余额和流水不变",
+      "status": "passed"
+    },
+    {
+      "name": "TC39 取消待确认消耗不影响库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC40 开放账期作废已过账消耗，库存恢复并记录原因",
+      "status": "passed"
+    },
+    {
+      "name": "TC41 存在待确认消耗时，当月不能关账",
+      "status": "passed"
+    },
+    {
+      "name": "TC42 消耗已处理，关账后允许结算且不自动生成凭证",
+      "status": "passed"
+    },
+    {
+      "name": "TC43 旧页面重复关账被拒绝",
+      "status": "passed"
+    },
+    {
+      "name": "TC44 关账后作废当月消耗失败，保持原过账数量",
+      "status": "passed"
+    },
+    {
+      "name": "TC45 关账后确认结算，5 元凭证可追溯到原消耗单",
+      "status": "passed"
+    },
+    {
+      "name": "TC46 名称中的百分号按字面匹配",
+      "status": "failed"
+    },
+    {
+      "name": "TC47 编码中的下划线按字面匹配",
+      "status": "failed"
+    },
+    {
+      "name": "TC48 已入库注射器的规格不能仅通过改大小写而改变",
+      "status": "failed"
+    },
+    {
+      "name": "TC49 已入库注射器的编码不能改为其他编号",
+      "status": "passed"
+    },
+    {
+      "name": "TC50 分类名称只填空格不能创建分类",
+      "status": "passed"
+    },
+    {
+      "name": "TC51 厂家批号恰好 64 个字符时完整保存",
+      "status": "passed"
+    },
+    {
+      "name": "TC52 厂家批号超过 64 个字符不允许截断建单",
+      "status": "passed"
+    },
+    {
+      "name": "TC53 合法的七位整数加四位小数单价应准确保存",
+      "status": "failed"
+    },
+    {
+      "name": "TC54 零单价赠品允许入库",
+      "status": "passed"
+    },
+    {
+      "name": "TC55 小数入库量按整数步长调整，保存值与输入框最终显示一致",
+      "status": "passed"
+    },
+    {
+      "name": "TC56 数量超过有符号 INT 上限时拒绝保存，不留下空单",
+      "status": "passed"
+    },
+    {
+      "name": "TC57 建单后批次过期，发放过账必须拒绝且两库不变",
+      "status": "passed"
+    },
+    {
+      "name": "TC58 同批次两条原发放记录各退 3 件，合计超过现存 5 件",
+      "status": "passed"
+    },
+    {
+      "name": "TC59 两页先后提交同一张入库单，只增加一次库存",
+      "status": "passed"
+    },
+    {
+      "name": "TC60 两页先后提交同一张消耗单，只扣一次库存并计费一次",
+      "status": "passed"
+    }
+  ]
+}

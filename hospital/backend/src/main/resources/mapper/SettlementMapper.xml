@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.hospital.settlement.SettlementMapper">
+
+    <!-- 左连关账人和结算头，同时统计已过账与已作废的消耗单数。空账期也能显示。 -->
+    <select id="listPeriods" resultType="map">
+        SELECT p.id                     AS id,
+               p.period_month           AS periodMonth,
+               p.status                 AS status,
+               p.closed_at              AS closedAt,
+               u.display_name           AS closedByName,
+               s.settlement_no          AS settlementNo,
+               s.total_amount           AS totalAmount,
+               (SELECT COUNT(*)
+                FROM consumption c
+                WHERE c.period_id = p.id AND c.status = 'POSTED')             AS postedCount,
+               (SELECT COUNT(*)
+                FROM consumption c
+                WHERE c.period_id = p.id AND c.status = 'VOIDED')             AS voidedCount
+        FROM settlement_period p
+                 LEFT JOIN app_user u     ON u.id = p.closed_by
+                 LEFT JOIN settlement s   ON s.period_id = p.id
+        ORDER BY p.period_month DESC
+    </select>
+
+    <!-- 按唯一月初日期查回 id 和状态，通常用于新建后的返回。 -->
+    <select id="findPeriodByMonth" resultType="map">
+        SELECT id, period_month AS periodMonth, status FROM settlement_period WHERE period_month = #{monthFirst}
+    </select>
+
+    <!-- 保存月初日期，初始为开放。月份唯一且必须是该月第一天。 -->
+    <insert id="insertPeriod">
+        INSERT INTO settlement_period (period_month, status)
+        VALUES (#{monthFirst}, 'OPEN')
+    </insert>
+
+    <!--
+      使用 FOR UPDATE 锁单个期间。与消耗服务的 FOR SHARE 冲突，
+      确保结算冻结和日常入账有先后。
+    -->
+    <select id="lockPeriod" resultType="map">
+        SELECT p.id           AS id,
+               p.period_month AS periodMonth,
+               p.status       AS status
+        FROM settlement_period p
+        WHERE p.id = #{id} FOR UPDATE
+    </select>
+
+    <!-- 只将 OPEN 改成 CLOSED，写关账人员与时间。此处不插结算头。 -->
+    <update id="closePeriod">
+        UPDATE settlement_period
+        SET status    = 'CLOSED',
+            closed_by = #{closedBy},
+            closed_at = #{at}
+        WHERE id = #{id} AND status = 'OPEN'
+    </update>
+
+    <!-- 关账前检查：PENDING 消耗的 period_id 为 NULL，过账时按当前自然月归属账期，
+         因此只有关闭“当前自然月”账期时才需要这些待确认单先过账或取消 -->
+    <!-- 统计全库 PENDING 消耗单。它们没有 period_id，服务只在关闭当月时使用此结果。 -->
+    <select id="countPendingConsumptions" resultType="int">
+        SELECT COUNT(*)
+        FROM consumption
+        WHERE status = 'PENDING'
+    </select>
+
+    <!-- 待结算集合：账期内已过账、且未被任何结算明细引用的消耗明细 -->
+    <!--
+      连接单头、仓库、科室、批次及品种，左连结算明细再要求 sl.id IS NULL。
+      只返回本期已过账且尚未纳入结算的行。
+    -->
+    <select id="selectSettleableLines" resultType="map">
+        SELECT cl.id              AS consumptionLineId,
+               c.consumption_no   AS consumptionNo,
+               d.dept_name        AS deptName,
+               i.item_code        AS itemCode,
+               i.item_name        AS itemName,
+               l.manufacturer_lot_no AS manufacturerLotNo,
+               l.expiry_date      AS expiryDate,
+               cl.quantity        AS quantity,
+               cl.unit_price_snapshot AS unitPrice,
+               cl.line_amount     AS lineAmount
+        FROM consumption_line cl
+                 JOIN consumption c ON c.id = cl.consumption_id
+                 JOIN warehouse w   ON w.id = c.warehouse_id
+                 LEFT JOIN department d ON d.id = w.department_id
+                 JOIN stock_lot l   ON l.id = cl.lot_id
+                 JOIN item i        ON i.id = l.item_id
+                 LEFT JOIN settlement_line sl ON sl.consumption_line_id = cl.id
+        WHERE c.period_id = #{periodId}
+          AND c.status = 'POSTED'
+          AND sl.id IS NULL
+        ORDER BY cl.id
+    </select>
+
+    <!--
+      采用与候选行一致的过滤条件累加 line_amount，空集合用零替代。
+      Java 接收 BigDecimal。
+    -->
+    <select id="sumSettleable" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(cl.line_amount), 0)
+        FROM consumption_line cl
+                 JOIN consumption c ON c.id = cl.consumption_id
+                 LEFT JOIN settlement_line sl ON sl.consumption_line_id = cl.id
+        WHERE c.period_id = #{periodId}
+          AND c.status = 'POSTED'
+          AND sl.id IS NULL
+    </select>
+
+    <!-- 写期间、JS 单号、确认人、时间和金额。period_id 唯一键限制每期至多一张结算单。 -->
+    <insert id="insertSettlement">
+        INSERT INTO settlement (period_id, settlement_no, status, confirmed_by, confirmed_at, total_amount)
+        VALUES (#{periodId}, #{settlementNo}, 'CONFIRMED', #{confirmedBy}, #{at}, #{totalAmount})
+    </insert>
+
+    <!-- 根据单号回查结算主键，后续逐行引用此主键。 -->
+    <select id="findSettlementIdByNo" resultType="java.lang.Long">
+        SELECT id FROM settlement WHERE settlement_no = #{settlementNo}
+    </select>
+
+    <!-- 只需传结算主键和消耗明细主键，金额保留在消耗行。触发器核状态和月份，唯一约束防止一行多结。 -->
+    <insert id="insertSettlementLine">
+        INSERT INTO settlement_line (settlement_id, consumption_line_id)
+        VALUES (#{settlementId}, #{consumptionLineId})
+    </insert>
+
+    <!-- 按期间找确认凭证，附确认人和行数。确认前用于防重，确认后用于展示。 -->
+    <select id="findSettlementByPeriod" resultType="map">
+        SELECT s.id             AS id,
+               s.settlement_no  AS settlementNo,
+               s.total_amount   AS totalAmount,
+               s.confirmed_at   AS confirmedAt,
+               p.period_month   AS periodMonth,
+               u.display_name   AS confirmedByName,
+               (SELECT COUNT(*) FROM settlement_line sl WHERE sl.settlement_id = s.id) AS lineCount
+        FROM settlement s
+                 JOIN settlement_period p ON p.id = s.period_id
+                 LEFT JOIN app_user u     ON u.id = s.confirmed_by
+        WHERE s.period_id = #{periodId}
+    </select>
+
+    <!-- 结算明细 → 原消耗明细 → 批次 → 耗材：报告要求的追溯链 -->
+    <!--
+      以实际保存的结算行为起点，连接原消耗、仓库、科室、批次和耗材。按结算行编号追溯，
+      不依赖当前待结算集合。
+    -->
+    <select id="listSettlementLines" resultType="map">
+        SELECT sl.id               AS settlementLineId,
+               cl.id               AS consumptionLineId,
+               c.consumption_no    AS consumptionNo,
+               d.dept_name         AS deptName,
+               i.item_code         AS itemCode,
+               i.item_name         AS itemName,
+               l.id                AS lotId,
+               l.manufacturer_lot_no AS manufacturerLotNo,
+               l.expiry_date       AS expiryDate,
+               cl.quantity         AS quantity,
+               cl.unit_price_snapshot AS unitPrice,
+               cl.line_amount      AS lineAmount
+        FROM settlement_line sl
+                 JOIN consumption_line cl ON cl.id = sl.consumption_line_id
+                 JOIN consumption c       ON c.id = cl.consumption_id
+                 JOIN warehouse w         ON w.id = c.warehouse_id
+                 LEFT JOIN department d   ON d.id = w.department_id
+                 JOIN stock_lot l         ON l.id = cl.lot_id
+                 JOIN item i              ON i.id = l.item_id
+        WHERE sl.settlement_id = #{settlementId}
+        ORDER BY sl.id
+    </select>
+
+    <!--
+      两种条件共用一份分组。待结算时检查不存在结算引用，已结算时要求存在属于本期的结算关联。
+      按科室统计行数及金额并按金额降序。
+    -->
+    <select id="deptSummary" resultType="map">
+        SELECT d.dept_name           AS deptName,
+               COUNT(*)              AS lineCount,
+               SUM(cl.line_amount)   AS amount
+        FROM consumption_line cl
+                 JOIN consumption c ON c.id = cl.consumption_id
+                 JOIN warehouse w   ON w.id = c.warehouse_id
+                 JOIN department d  ON d.id = w.department_id
+        WHERE c.period_id = #{periodId}
+          AND c.status = 'POSTED'
+          <choose>
+              <when test="pending">
+                  AND NOT EXISTS (SELECT 1 FROM settlement_line sl WHERE sl.consumption_line_id = cl.id)
+              </when>
+              <otherwise>
+                  AND EXISTS (SELECT 1 FROM settlement_line sl JOIN settlement s ON s.id = sl.settlement_id
+                              WHERE sl.consumption_line_id = cl.id AND s.period_id = #{periodId})
+              </otherwise>
+          </choose>
+        GROUP BY d.id, d.dept_name
+        ORDER BY amount DESC
+    </select>
+
+</mapper>

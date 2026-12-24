@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.hospital.common.SeqMapper">
+
+    <!-- 首次使用时插入 next_val=1，重复键走无实质变化的更新。已有序号不会被重置。 -->
+    <insert id="ensureSeq">
+        INSERT INTO doc_sequence (seq_key, seq_date, next_val)
+        VALUES (#{key}, #{day}, 1)
+        ON DUPLICATE KEY UPDATE seq_key = seq_key
+    </insert>
+
+    <!-- 行锁：同一前缀同一天的单号串行发放，事务提交后释放 -->
+    <!-- 返回这一前缀当天的下一个序数并占有该行写锁。同日同前缀的其他取号事务等待，防止同时读取相同号码。 -->
+    <select id="lockSeq" resultType="java.lang.Integer">
+        SELECT next_val
+        FROM doc_sequence
+        WHERE seq_key = #{key}
+          AND seq_date = #{day} FOR UPDATE
+    </select>
+
+    <!-- 对同一主键做 next_val + 1。旧值用于本次单号，递增后的值留给下一次取号。 -->
+    <update id="bumpSeq">
+        UPDATE doc_sequence
+        SET next_val = next_val + 1
+        WHERE seq_key = #{key}
+          AND seq_date = #{day}
+    </update>
+
+</mapper>
